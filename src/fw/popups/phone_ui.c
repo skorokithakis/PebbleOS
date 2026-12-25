@@ -167,6 +167,7 @@ typedef struct {
   VibeScore *vibe_score;
   RegularTimerInfo ring_timer;
   time_t ring_start_time;
+  bool requested_call_light;
   bool show_ongoing_call_ui;
 
   // Incoming call reply data
@@ -458,10 +459,11 @@ static void prv_ring(void *unused) {
     if (!s_phone_ui_data->vibe_score) {
       return;
     }
-    vibe_score_do_vibe(s_phone_ui_data->vibe_score);
-  }
-  if (alerts_should_enable_backlight_for_type(AlertPhoneCall)) {
-    light_enable_interaction();
+    const bool accepted = vibe_score_do_vibe(s_phone_ui_data->vibe_score);
+    if (accepted && !s_phone_ui_data->requested_call_light) {
+      s_phone_ui_data->requested_call_light = true;
+      light_enable_interaction();
+    }
   }
 }
 

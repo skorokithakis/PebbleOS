@@ -32,7 +32,11 @@ typedef struct VibeStep {
 
 static VibeStep s_vibe_queue[256];
 static int s_vibe_queue_index;
+static bool s_vibe_motor_busy;
 bool sys_vibe_pattern_enqueue_step_raw(uint32_t duration_ms, int32_t strength) {
+  if (s_vibe_motor_busy) {
+    return false;
+  }
   s_vibe_queue[s_vibe_queue_index] = (VibeStep){ .duration_ms = duration_ms, .strength = strength };
   s_vibe_queue_index++;
   return true;
@@ -55,6 +59,7 @@ size_t sys_resource_size(ResAppNum app_num, uint32_t id) {
 //unit test code
 void test_vibe_score__initialize(void) {
   s_vibe_queue_index = 0;
+  s_vibe_motor_busy = false;
 }
 
 void test_vibe_score__cleanup(void) {
@@ -85,7 +90,10 @@ void test_vibe_score__double_pulse(void) {
   s_resource_buffer_size = sizeof(buffer);
   VibeScore *score = vibe_score_create_with_resource_system(0, 0);
   cl_assert(score);
-  vibe_score_do_vibe(score);
+  s_vibe_motor_busy = true;
+  cl_assert(!vibe_score_do_vibe(score));
+  s_vibe_motor_busy = false;
+  cl_assert(vibe_score_do_vibe(score));
   vibe_score_destroy(score);
 
   cl_assert_equal_i(s_vibe_queue_index, 5);

@@ -53,7 +53,8 @@ unsigned int vibe_score_get_repeat_delay_ms(VibeScore *score);
 
 // Queues the vibe pattern specified by the score and starts the vibe motor
 // If there the system is already playing a vibe, this will do nothing
-void vibe_score_do_vibe(VibeScore *score);
+// Returns true if the vibe service accepted at least one vibrating step
+bool vibe_score_do_vibe(VibeScore *score);
 
 // Frees a vibe created with vibe_score_create_with_resource
 void vibe_score_destroy(VibeScore *score);

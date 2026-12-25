@@ -190,7 +190,7 @@ unsigned int vibe_score_get_repeat_delay_ms(VibeScore *score) {
   return 0;
 }
 
-void vibe_score_do_vibe(VibeScore *score) {
+bool vibe_score_do_vibe(VibeScore *score) {
   PBL_ASSERTN(score);
   GenericAttribute *notes_attribute = generic_attribute_find_attribute(&score->attr_list,
                                                                        VibeAttributeId_Notes,
@@ -204,18 +204,22 @@ void vibe_score_do_vibe(VibeScore *score) {
   VibeNoteIndex *pattern_list = prv_vibe_score_get_pattern_list(pattern_attribute);
   unsigned int pattern_length = prv_vibe_score_get_pattern_length(pattern_attribute);
 
+  bool accepted = false;
   unsigned int total_duration_ms = 0;
   for (unsigned int i = 0; i < pattern_length; i++) {
     VibeNote *note = &note_list[pattern_list[i]];
     total_duration_ms += note->vibe_duration_ms + note->brake_duration_ms;
     if (note->vibe_duration_ms > 0) {
-      sys_vibe_pattern_enqueue_step_raw(note->vibe_duration_ms, note->strength);
+      const bool enqueued =
+          sys_vibe_pattern_enqueue_step_raw(note->vibe_duration_ms, note->strength);
+      accepted |= enqueued && (note->strength != 0);
     }
     if (note->brake_duration_ms > 0) {
       sys_vibe_pattern_enqueue_step_raw(note->brake_duration_ms, vibe_get_braking_strength());
     }
   }
   sys_vibe_pattern_trigger_start();
+  return accepted;
 }
 
 VibeScore *vibe_score_create_with_resource(uint32_t resource_id) {
