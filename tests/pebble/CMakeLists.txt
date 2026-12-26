@@ -192,6 +192,19 @@ pbl_clar_test(test_phone_call_light
     pebble/popups/phone_call_light.c
 )
 
+pbl_clar_test(test_phone_caller_layout
+  MODULES resources graphics_bitdepth text_render png
+  SOURCES
+    pebble/applib/graphics/gtransform.c
+    pebble/applib/graphics/text_resources.c
+    pebble/popups/phone_caller_layout.c
+    subsys/logging/hexdump.c
+    tests/fakes/fake_applib_resource.c
+    tests/fakes/fake_rtc.c
+  PLATFORMS gabbro emery flint
+  OVERRIDES dummy_board
+)
+
 pbl_clar_test(test_phone_formatting
   SOURCES
     pebble/applib/graphics/utf8.c

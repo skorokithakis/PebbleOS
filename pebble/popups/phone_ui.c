@@ -4,6 +4,7 @@
 #include "phone_ui.h"
 
 #include "phone_call_light.h"
+#include "phone_caller_layout.h"
 #include "phone_formatting.h"
 
 #include <ctype.h>
@@ -64,6 +65,8 @@
 #define MAX_RING_DURATION_S 90
 
 #define NAME_BUFFER_LENGTH        32
+// The longest name Android can send, plus a line break and the terminator.
+#define FULL_NAME_BUFFER_LENGTH   (UINT8_MAX + 2)
 #define CALL_STATUS_BUFFER_LENGTH 32
 
 #define DEFAULT_COLOR PBL_IF_COLOR_ELSE(GColorLightGray, GColorWhite)
@@ -159,7 +162,7 @@ typedef struct {
   GFont long_name_font;
   GFont status_font;
 
-  char caller_id_text_buf[NAME_BUFFER_LENGTH];
+  char caller_id_text_buf[FULL_NAME_BUFFER_LENGTH];
   char call_status_text_buf[CALL_STATUS_BUFFER_LENGTH];
   EventedTimerID call_duration_timer;
   EventedTimerID window_pop_timer;
@@ -168,6 +171,8 @@ typedef struct {
   struct pbl_wallclock_work ring_timer;
   time_t ring_start_time;
   bool show_ongoing_call_ui;
+  bool incoming;
+  bool has_wrapped_name;
 
   // Incoming call reply data
   TimelineItem *call_response_item;
@@ -409,23 +414,51 @@ static void prv_set_caller_id_text(PebblePhoneCaller *caller) {
   const bool is_phone_number = prv_is_string_a_phone_number(caller_text);
   GFont caller_id_font = nullptr;
   int lines = 1;
-  if (is_phone_number) {
-    phone_format_phone_number(caller_text, s_phone_ui_data->caller_id_text_buf, NAME_BUFFER_LENGTH);
-    text_layer_set_overflow_mode(&s_phone_ui_data->caller_id_text_layer, GTextOverflowModeWordWrap);
+  bool fits_one_line = false;
+  const bool is_incoming_name = s_phone_ui_data->incoming && !is_phone_number;
+  if (is_incoming_name) {
+    const PhoneStyle *style = s_phone_ui_data->style;
+    GFont small_font = system_theme_get_font(TextStyleFont_Header);
+    if (small_font == s_phone_ui_data->name_font) {
+      small_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+    }
+    const PhoneCallerNameStyle name_style = {
+      .name_font = s_phone_ui_data->name_font,
+      .small_font = small_font,
+      .large = style->large_caller_id,
+      .width = s_phone_ui_data->caller_id_text_layer.layer.bounds.size.w,
+      .max_height = style->status_pos_y - style->caller_id_pos_y,
+    };
+    const PhoneCallerNameLayout name_layout = phone_layout_caller_name(
+        kernel_ui_get_graphics_context(), caller_text, &name_style,
+        s_phone_ui_data->caller_id_text_buf, sizeof(s_phone_ui_data->caller_id_text_buf));
+    caller_id_font = name_layout.font;
+    lines = name_layout.lines;
+    fits_one_line = name_layout.fits_one_line;
   } else {
-    phone_format_caller_name(caller_text, s_phone_ui_data->caller_id_text_buf, NAME_BUFFER_LENGTH);
+    if (is_phone_number) {
+      phone_format_phone_number(caller_text, s_phone_ui_data->caller_id_text_buf,
+                                NAME_BUFFER_LENGTH);
+      text_layer_set_overflow_mode(&s_phone_ui_data->caller_id_text_layer,
+                                   GTextOverflowModeWordWrap);
+    } else {
+      phone_format_caller_name(caller_text, s_phone_ui_data->caller_id_text_buf,
+                               NAME_BUFFER_LENGTH);
+    }
+
+    if (s_phone_ui_data->style->large_caller_id) {
+      caller_id_font = s_phone_ui_data->name_font;
+      lines++;
+    } else if (prv_has_long_name(s_phone_ui_data->name_font)) {
+      caller_id_font = s_phone_ui_data->long_name_font;
+      lines++;
+    } else {
+      caller_id_font = s_phone_ui_data->name_font;
+    }
+    fits_one_line = !prv_has_long_name(caller_id_font);
   }
 
-  if (s_phone_ui_data->style->large_caller_id) {
-    caller_id_font = s_phone_ui_data->name_font;
-    lines++;
-  } else if (prv_has_long_name(s_phone_ui_data->name_font)) {
-    caller_id_font = s_phone_ui_data->long_name_font;
-    lines++;
-  } else {
-    caller_id_font = s_phone_ui_data->name_font;
-  }
-
+  s_phone_ui_data->has_wrapped_name = is_incoming_name && !fits_one_line;
   text_layer_set_font(&s_phone_ui_data->caller_id_text_layer, caller_id_font);
   if (lines == 1) {
     s_phone_ui_data->caller_id_text_layer.layer.bounds.origin.y = SINGLE_LINE_BOUND_OFFSET;
@@ -439,14 +472,17 @@ static void prv_set_caller_id_text(PebblePhoneCaller *caller) {
     const int16_t text_offset = fonts_get_font_cap_offset(caller_id_font) +
                                 2 * s_phone_ui_data->caller_id_text_layer.layer.bounds.origin.y;
     s_phone_ui_data->caller_id_text_layer.layer.frame.origin.y =
-        prv_has_long_name(caller_id_font)
-            ? s_phone_ui_data->style->caller_id_pos_y
-            : (PBL_DISPLAY_HEIGHT - fonts_get_font_height(caller_id_font)) / 2 - text_offset;
+        fits_one_line
+            ? (PBL_DISPLAY_HEIGHT - fonts_get_font_height(caller_id_font)) / 2 - text_offset
+            : s_phone_ui_data->style->caller_id_pos_y;
   }
 #endif
+  // Descenders of the last line hang below its height, by up to a fifth of it.
+  const int16_t descender =
+      is_incoming_name ? PBL_DIV_ROUND_UP(fonts_get_font_height(caller_id_font), 5) : 0;
   s_phone_ui_data->caller_id_text_layer.layer.bounds.size.h = content_height;
   s_phone_ui_data->caller_id_text_layer.layer.frame.size.h =
-      PBL_MAX(s_phone_ui_data->style->caller_id_height, content_height);
+      PBL_MAX(s_phone_ui_data->style->caller_id_height, content_height + descender);
   text_layer_set_text(&s_phone_ui_data->caller_id_text_layer, s_phone_ui_data->caller_id_text_buf);
 }
 
@@ -515,15 +551,16 @@ static void prv_stop_ringing(void) {
 static void prv_show_call_status(void) {
   layer_set_hidden(&s_phone_ui_data->call_status_text_layer.layer, false);
   s_phone_ui_data->call_status_text_layer.layer.bounds.origin.y = DURATION_ANIMATION_START_OFFSET;
+  // Overshooting upwards would run into the second line of a name.
+  const int16_t overshoot = s_phone_ui_data->has_wrapped_name ? 0 : BOUNCEBACK_DISTANCE;
   Animation *upward = property_animation_get_animation(property_animation_create_bounds_origin(
       &s_phone_ui_data->call_status_text_layer.layer, &GPoint(0, DURATION_ANIMATION_START_OFFSET),
-      &GPoint(0, -BOUNCEBACK_DISTANCE)));
+      &GPoint(0, -overshoot)));
   animation_set_curve(upward, AnimationCurveEaseIn);
   animation_set_duration(upward, DURATION_APPEAR_ANIMATION_FRAMES * ANIMATION_FRAME_MS);
 
-  Animation *bounceback = property_animation_get_animation(
-      property_animation_create_bounds_origin(&s_phone_ui_data->call_status_text_layer.layer,
-                                              &GPoint(0, -BOUNCEBACK_DISTANCE), &GPointZero));
+  Animation *bounceback = property_animation_get_animation(property_animation_create_bounds_origin(
+      &s_phone_ui_data->call_status_text_layer.layer, &GPoint(0, -overshoot), &GPointZero));
   animation_set_curve(bounceback, AnimationCurveEaseOut);
   animation_set_duration(bounceback, BOUNCEBACK_ANIMATION_FRAMES * ANIMATION_FRAME_MS);
 
@@ -1130,6 +1167,7 @@ void phone_ui_handle_incoming_call(PebblePhoneCaller *caller, bool show_ongoing_
 
   prv_phone_ui_init();
   s_phone_ui_data->show_ongoing_call_ui = show_ongoing_call_ui;
+  s_phone_ui_data->incoming = true;
 
   prv_unfold_icon_resource(TIMELINE_RESOURCE_INCOMING_PHONE_CALL);
 

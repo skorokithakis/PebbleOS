@@ -16,7 +16,9 @@
 
 PBL_LOG_MODULE_DEFINE(service_phone_pp, CONFIG_SERVICE_PHONE_PP_LOG_LEVEL);
 
-#define CALLER_BUFFER_LENGTH 32
+#define CALLER_NUMBER_BUFFER_LENGTH 32
+// Whole, whatever the one byte length on the wire says.
+#define CALLER_NAME_BUFFER_LENGTH (UINT8_MAX + 1)
 
 static bool s_get_phone_state_enabled;
 
@@ -42,32 +44,36 @@ enum PhoneCmd {
 
 typedef struct {
   uint32_t cookie;
-  char caller_number[CALLER_BUFFER_LENGTH];
-  char caller_name[CALLER_BUFFER_LENGTH];
+  char caller_number[CALLER_NUMBER_BUFFER_LENGTH];
+  char caller_name[CALLER_NAME_BUFFER_LENGTH];
 } PebbleCallInfo;
 
 static bool get_call_info_from_msg(const uint8_t *msg, unsigned int length, PebbleCallInfo *info) {
-  unsigned int msg_length = 0;
-  info->cookie = *((uint32_t *)msg);
-  msg += 4;
-  msg_length += 4;
-
-  uint8_t caller_number_size = *msg++;
-  memcpy(&info->caller_number, msg, PBL_MIN(caller_number_size, sizeof(info->caller_number)));
-  msg += caller_number_size;
-  msg_length += caller_number_size + 1;
-
-  uint8_t caller_name_size = *msg++;
-  memcpy(&info->caller_name, msg, PBL_MIN(caller_name_size, sizeof(info->caller_name)));
-  msg_length += caller_name_size + 1;
-
-  // Ensure that we haven't run off the end of our buffer
+  // The cookie and the two string lengths.
+  unsigned int msg_length = 4 + 1 + 1;
   if (msg_length > length) {
     return false;
   }
+  info->cookie = *((uint32_t *)msg);
+  msg += 4;
 
-  info->caller_number[CALLER_BUFFER_LENGTH - 1] = '\0';
-  info->caller_name[CALLER_BUFFER_LENGTH - 1] = '\0';
+  uint8_t caller_number_size = *msg++;
+  msg_length += caller_number_size;
+  if (msg_length > length) {
+    return false;
+  }
+  memcpy(&info->caller_number, msg, PBL_MIN(caller_number_size, sizeof(info->caller_number)));
+  msg += caller_number_size;
+
+  uint8_t caller_name_size = *msg++;
+  msg_length += caller_name_size;
+  if (msg_length > length) {
+    return false;
+  }
+  memcpy(&info->caller_name, msg, caller_name_size);
+
+  info->caller_number[CALLER_NUMBER_BUFFER_LENGTH - 1] = '\0';
+  info->caller_name[CALLER_NAME_BUFFER_LENGTH - 1] = '\0';
   return true;
 }
 

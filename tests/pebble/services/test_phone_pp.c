@@ -89,6 +89,24 @@ void test_phone_pp__incoming(void) {
                         true /* check_name_number */, "Bobby", "555-555-5555");
 }
 
+void test_phone_pp__incoming_long_multibyte_name(void) {
+  // The accented letter straddles the 31st byte.
+  const char name[] = "Alexandria-Montgomery Fitzger\xc3\xa9\xc3\xa9 Lee";
+  uint8_t pp_msg[7 + sizeof(name)] = {0x04, 0x1a, 0xd4, 0x77, 0x08, 0x00, sizeof(name)};
+  memcpy(&pp_msg[7], name, sizeof(name));
+  phone_protocol_msg_callback(s_session, pp_msg, sizeof(pp_msg));
+  fake_sys_work_callbacks_invoke_pending();
+  prv_assert_last_event(PhoneEventType_Incoming, true /* check_cookie */,
+                        true /* check_name_number */, name, "");
+}
+
+void test_phone_pp__incoming_truncated_message(void) {
+  uint8_t pp_msg[] = {0x04, 0x1a, 0xd4, 0x77, 0x08, 0x00, 0xff, 0x42};
+  phone_protocol_msg_callback(s_session, pp_msg, sizeof(pp_msg));
+  fake_sys_work_callbacks_invoke_pending();
+  cl_assert_equal_i(fake_event_get_count(), 0);
+}
+
 void test_phone_pp__start(void) {
   uint8_t pp_msg[] = {0x08, 0x1a, 0xd4, 0x77, 0x08};
   phone_protocol_msg_callback(s_session, pp_msg, sizeof(pp_msg));
