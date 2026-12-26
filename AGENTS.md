@@ -77,6 +77,12 @@ CLI, one page per command, and `extending.md` for how to extend it),
 - A port held by another session is in use: wait, with `--wait [SECONDS]` on
   the command, or ask, never kill the holder. See `docs/pbl/lab.md`.
 
+## The owner's watch
+
+The owner of this fork wears a Pebble Round 2, DVT2: build for `getafix@dvt2`.
+It has two firmware slots, so a `.pbz` to install needs a build of each
+(`-DCONFIG_FIRMWARE_SLOT=0` and `1`), merged with `tools/merge_pbz.py`.
+
 ## Submodules in agent workspaces
 
 The submodules are large. In disposable or isolated agent workspaces, do not
