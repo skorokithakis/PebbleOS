@@ -8,10 +8,12 @@
 
 #include <applib/preferred_content_size.h>
 #include <applib/ui/animation_interpolate.h>
+#include <applib/ui/vibes.h>
 #include <applib/ui/window_private.h>
 #include <apps/system/settings/notifications_private.h>
 #include <apps/system/timeline/peek_layer.h>
 #include <clar.h>
+#include <kernel/ui/modals/modal_manager.h>
 #include <pebble/services/timeline/notification_layout.h>
 #include <popups/notifications/notification_window.h>
 #include <popups/notifications/notification_window_private.h>
@@ -25,6 +27,23 @@
 #include <pebble/services/notifications/alerts_preferences_private.h>
 #include <stubs_buffer.h>
 #include <stubs_imaging.h>
+
+static struct {
+  bool watchface_running;
+  bool popup_on_stack;
+  int vibe_count;
+  int custom_vibe_count;
+  uint32_t custom_vibe_segments;
+  int backlight_count;
+  int vibe_timestamp_count;
+  int storage_free_count;
+  bool has_custom_pattern;
+  bool vibe_delay;
+  bool mask_denies;
+  bool quiet_time_hides;
+  bool phone_silent;
+  bool vibration_denied;
+} s_incoming;
 
 // Local replacements for stubs_alerts_preferences.h so the notification status
 // bar style is settable per test (a strong override cannot share a TU with the
@@ -49,7 +68,7 @@ bool alerts_preferences_get_notification_alternative_design(void) {
 }
 
 DndNotificationMode alerts_preferences_dnd_get_show_notifications(void) {
-  return DndNotificationModeShow;
+  return s_incoming.quiet_time_hides ? DndNotificationModeHide : DndNotificationModeShow;
 }
 
 bool alerts_preferences_dnd_get_auto_dismiss(void) {
@@ -57,7 +76,15 @@ bool alerts_preferences_dnd_get_auto_dismiss(void) {
 }
 
 bool alerts_preferences_get_notification_vibe_delay(void) {
-  return false;
+  return s_incoming.vibe_delay;
+}
+
+bool alerts_preferences_get_notification_respect_phone_silence(void) {
+  return s_incoming.phone_silent;
+}
+
+bool do_not_disturb_is_active(void) {
+  return s_incoming.quiet_time_hides;
 }
 
 PreferredContentSize alerts_preferences_get_notification_content_size(void) {
@@ -238,6 +265,90 @@ Animation *animation_spawn_create(Animation *animation_a, Animation *animation_b
   return animation_create();
 }
 
+// Incoming notification fakes
+/////////////////////
+
+bool app_manager_is_watchface_running(void) {
+  return s_incoming.watchface_running;
+}
+
+bool window_stack_contains_window(WindowStack *window_stack, Window *window) {
+  return s_incoming.popup_on_stack;
+}
+
+void modal_window_push(Window *window, ModalPriority priority, bool animated) {
+  s_incoming.popup_on_stack = true;
+}
+
+bool alerts_should_notify_for_type(AlertType type) {
+  return !s_incoming.mask_denies;
+}
+
+bool alerts_should_vibrate_for_type(AlertType type) {
+  return !s_incoming.vibration_denied;
+}
+
+bool alerts_should_enable_backlight_for_type(AlertType type) {
+  return true;
+}
+
+void alerts_set_notification_vibe_timestamp(void) {
+  s_incoming.vibe_timestamp_count++;
+}
+
+void light_enable_interaction(void) {
+  s_incoming.backlight_count++;
+}
+
+VibeScore *vibe_client_get_score(VibeClient client) {
+  static int s_score;
+  return (VibeScore *)&s_score;
+}
+
+bool vibe_score_do_vibe(VibeScore *score) {
+  s_incoming.vibe_count++;
+  return true;
+}
+
+void vibes_enqueue_custom_pattern(VibePattern pattern) {
+  s_incoming.custom_vibe_count++;
+  s_incoming.custom_vibe_segments = pattern.num_segments;
+}
+
+bool notification_storage_get(const Uuid *id, TimelineItem *item_out) {
+  static union {
+    Uint32List list;
+    uint8_t storage[sizeof(Uint32List) + 3 * sizeof(uint32_t)];
+  } s_pattern;
+  s_pattern.list.num_values = 3;
+  static Attribute s_attribute = {
+    .id = AttributeIdVibrationPattern,
+    .uint32_list = &s_pattern.list,
+  };
+  *item_out = (TimelineItem){.header = {.id = *id, .silent = s_incoming.phone_silent}};
+  if (s_incoming.has_custom_pattern) {
+    item_out->attr_list = (AttributeList){.num_attributes = 1, .attributes = &s_attribute};
+  }
+  return true;
+}
+
+void timeline_item_free_allocated_buffer(TimelineItem *item) {
+  s_incoming.storage_free_count++;
+}
+
+static Uuid s_incoming_ids[] = {
+  {0x01},
+  {0x02},
+};
+
+static void prv_receive_notification(Uuid *id) {
+  PebbleSysNotificationEvent event = {
+    .type = NotificationAdded,
+    .notification_id = id,
+  };
+  notification_window_handle_notification(&event);
+}
+
 // Helper Functions
 /////////////////////
 
@@ -287,6 +398,8 @@ void test_notification_window__initialize(void) {
   // test (e.g. big_bold setting LargeBold mode) would prevent re-initialization and leave
   // both the status-bar mode and swap-layer frame stale.
   s_in_use = false;
+  memset(&s_incoming, 0, sizeof(s_incoming));
+  notifications_presented_list_deinit(nullptr, nullptr);
 }
 
 void test_notification_window__cleanup(void) {
@@ -1382,4 +1495,88 @@ void test_notification_window__huge_paging(void) {
   };
   prv_prepare_canvas_and_render_notification_windows(2 /* num_down_scrolls */);
   FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+}
+
+void test_notification_window__incoming_over_app_only_vibrates(void) {
+  s_incoming.vibe_delay = true;
+
+  prv_receive_notification(&s_incoming_ids[0]);
+
+  cl_assert(!s_in_use);
+  cl_assert(!s_incoming.popup_on_stack);
+  cl_assert_equal_i(s_incoming.backlight_count, 0);
+  cl_assert_equal_i(s_incoming.vibe_count, 1);
+  cl_assert_equal_i(s_incoming.custom_vibe_count, 0);
+  cl_assert_equal_i(s_incoming.vibe_timestamp_count, 1);
+  cl_assert_equal_i(s_incoming.storage_free_count, 1);
+}
+
+void test_notification_window__incoming_over_app_respects_vibration_checks(void) {
+  bool *const reasons_to_stay_still[] = {
+    &s_incoming.mask_denies,
+    &s_incoming.quiet_time_hides,
+    &s_incoming.phone_silent,
+    &s_incoming.vibration_denied,
+  };
+  for (unsigned int i = 0; i < PBL_ARRAY_SIZE(reasons_to_stay_still); i++) {
+    memset(&s_incoming, 0, sizeof(s_incoming));
+    *reasons_to_stay_still[i] = true;
+
+    prv_receive_notification(&s_incoming_ids[0]);
+
+    cl_assert_equal_i(s_incoming.vibe_count, 0);
+  }
+}
+
+void test_notification_window__incoming_over_app_plays_custom_pattern(void) {
+  s_incoming.has_custom_pattern = true;
+
+  prv_receive_notification(&s_incoming_ids[0]);
+
+  cl_assert_equal_i(s_incoming.custom_vibe_count, 1);
+  cl_assert_equal_i(s_incoming.custom_vibe_segments, 3);
+  cl_assert_equal_i(s_incoming.vibe_count, 0);
+  cl_assert_equal_i(s_incoming.vibe_timestamp_count, 1);
+  cl_assert_equal_i(s_incoming.storage_free_count, 1);
+}
+
+void test_notification_window__incoming_on_watchface_shows_popup(void) {
+  s_incoming.watchface_running = true;
+
+  prv_receive_notification(&s_incoming_ids[0]);
+
+  cl_assert(s_incoming.popup_on_stack);
+  cl_assert_equal_i(s_incoming.backlight_count, 1);
+}
+
+void test_notification_window__incoming_reminder_over_app_shows_popup(void) {
+  PebbleReminderEvent event = {
+    .type = ReminderTriggered,
+    .reminder_id = &s_incoming_ids[0],
+  };
+
+  notification_window_handle_reminder(&event);
+
+  cl_assert(s_incoming.popup_on_stack);
+  cl_assert_equal_i(s_incoming.backlight_count, 1);
+}
+
+void test_notification_window__incoming_joins_popup_over_app(void) {
+  s_incoming.watchface_running = true;
+  prv_receive_notification(&s_incoming_ids[0]);
+  s_incoming.watchface_running = false;
+
+  prv_receive_notification(&s_incoming_ids[1]);
+
+  cl_assert_equal_i(notifications_presented_list_count(), 2);
+  cl_assert_equal_i(s_incoming.backlight_count, 2);
+}
+
+void test_notification_window__incoming_during_history_window_stays_silent(void) {
+  notification_window_init_history(true /* allow_dismiss_all */);
+
+  prv_receive_notification(&s_incoming_ids[0]);
+
+  cl_assert_equal_i(s_incoming.vibe_count, 0);
+  cl_assert_equal_i(s_incoming.backlight_count, 0);
 }

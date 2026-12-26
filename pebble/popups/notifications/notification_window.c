@@ -64,6 +64,7 @@
 #include <pebble/services/timeline/timeline_resources.h>
 #include <pebble/services/vibes/vibe_client.h>
 #include <pebble/services/vibes/vibe_score.h>
+#include <process_management/app_manager.h>
 #include <process_management/process_manager.h>
 #include <process_state/app_state/app_state.h>
 #include <resource/resource_ids.auto.h>
@@ -1729,22 +1730,8 @@ static void prv_handle_notification_acted_upon(Uuid *id) {
   }
 }
 
-static void prv_do_notification_vibe(NotificationWindowData *data, Uuid *id) {
-  prv_log_notification_vibe("play requested", id);
-  TimelineItem *item = prv_get_current_notification(data);
-  // Check if the current notification is the one we want to vibe for - if not then reload to make
-  // sure it is, before reading the attributes.
-  if (!item || !uuid_equal(&item->header.id, id)) {
-    prv_reload_swap_layer(data);
-    item = prv_get_current_notification(data);
-  }
-  if (!item) {
-    prv_log_notification_vibe("skipped: no item after reload", id);
-    return;
-  }
-  if (!uuid_equal(&item->header.id, id)) {
-    prv_log_notification_vibe("current item differs from requested", &item->header.id);
-  }
+//! Plays the item's custom vibration pattern, or else the user's notification score.
+static void prv_play_notification_vibe(const TimelineItem *item, const Uuid *id) {
   bool did_vibrate = false;
   Uint32List *vibeDurations =
       attribute_get_uint32_list(&item->attr_list, AttributeIdVibrationPattern);
@@ -1776,6 +1763,36 @@ static void prv_do_notification_vibe(NotificationWindowData *data, Uuid *id) {
   if (did_vibrate) {
     alerts_set_notification_vibe_timestamp();
   }
+}
+
+static void prv_do_notification_vibe(NotificationWindowData *data, Uuid *id) {
+  prv_log_notification_vibe("play requested", id);
+  TimelineItem *item = prv_get_current_notification(data);
+  // Check if the current notification is the one we want to vibe for - if not then reload to make
+  // sure it is, before reading the attributes.
+  if (!item || !uuid_equal(&item->header.id, id)) {
+    prv_reload_swap_layer(data);
+    item = prv_get_current_notification(data);
+  }
+  if (!item) {
+    prv_log_notification_vibe("skipped: no item after reload", id);
+    return;
+  }
+  if (!uuid_equal(&item->header.id, id)) {
+    prv_log_notification_vibe("current item differs from requested", &item->header.id);
+  }
+  prv_play_notification_vibe(item, id);
+}
+
+//! For when there is no popup, so no swap layer holding the item.
+static void prv_vibe_from_storage(const Uuid *id) {
+  TimelineItem item = {};
+  if (!notification_storage_get(id, &item)) {
+    prv_log_notification_vibe("skipped: no item in storage", id);
+    return;
+  }
+  prv_play_notification_vibe(&item, id);
+  timeline_item_free_allocated_buffer(&item);
 }
 
 static bool prv_notification_is_phone_silent(Uuid *id) {
@@ -1810,6 +1827,21 @@ static void prv_handle_notification_added_common(Uuid *id, NotificationType type
     return;
   }
 
+  WindowStack *window_stack = modal_manager_get_window_stack(NOTIFICATION_PRIORITY);
+  // The app task initialises the history window, so lock to never see it half set up.
+  pbl_mutex_lock(&s_notification_window_mutex, PBL_FOREVER);
+  const bool in_history_window = s_in_use && !data->is_modal;
+  pbl_mutex_unlock(&s_notification_window_mutex);
+  // Do not interrupt an app with a popup; the notification stays in the Notifications app.
+  if (type == NotificationMobile && !app_manager_is_watchface_running() && !in_history_window &&
+      !window_stack_contains_window(window_stack, &data->window)) {
+    if (alerts_should_vibrate_for_type(prv_alert_type_for_notification_type(type))) {
+      // The vibe delay preference waits for the popup animation, so it does not apply here.
+      prv_vibe_from_storage(id);
+    }
+    return;
+  }
+
   // will fail and return early if already init'ed.
   prv_init_notification_window(true /*is_modal*/, true /*allow_dismiss_all*/);
 
@@ -1818,7 +1850,6 @@ static void prv_handle_notification_added_common(Uuid *id, NotificationType type
     return;
   }
 
-  WindowStack *window_stack = modal_manager_get_window_stack(NOTIFICATION_PRIORITY);
   bool is_new = !window_stack_contains_window(window_stack, &data->window);
   bool in_view = window_is_on_screen(&data->window);
 
