@@ -3,6 +3,7 @@
 
 #include "phone_ui.h"
 
+#include "phone_call_light.h"
 #include "phone_formatting.h"
 
 #include <ctype.h>
@@ -39,7 +40,6 @@
 #include <kernel/ui/system_icons.h>
 #include <pebble/services/blob_db/ios_notif_pref_db.h>
 #include <pebble/services/evented_timer.h>
-#include <pebble/services/light.h>
 #include <pebble/services/notifications/alerts.h>
 #include <pebble/services/notifications/notification_constants.h>
 #include <pebble/services/phone_call.h>
@@ -461,6 +461,7 @@ static void prv_window_update_proc(Layer *layer, GContext *ctx) {
 
 //! Ring functionality
 static void prv_ring(struct pbl_work *work) {
+  const uint32_t light_token = phone_call_light_token();
   PBL_LOG_DBG("RING");
   if (!s_phone_ui_data) {
     // There is a mutex-related issue that can appear where the timer callback will execute after
@@ -479,15 +480,13 @@ static void prv_ring(struct pbl_work *work) {
     if (!s_phone_ui_data->vibe_score) {
       return;
     }
-    vibe_score_do_vibe(s_phone_ui_data->vibe_score);
-  }
-  if (alerts_should_enable_backlight_for_type(AlertPhoneCall)) {
-    light_enable_interaction();
+    phone_call_light_vibe(s_phone_ui_data->vibe_score, light_token);
   }
 }
 
 static void prv_start_ringing(void) {
   alerts_incoming_alert_analytics();
+  phone_call_light_start();
   s_phone_ui_data->ring_start_time = pbl_realtime();
   unsigned int vibe_repeat_interval_sec;
   s_phone_ui_data->vibe_score = vibe_client_get_score(VibeClient_PhoneCalls);
@@ -503,6 +502,7 @@ static void prv_start_ringing(void) {
 }
 
 static void prv_stop_ringing(void) {
+  phone_call_light_stop();
   pbl_wallclock_work_stop(&s_phone_ui_data->ring_timer);
   if (s_phone_ui_data->vibe_score) {
     vibe_score_destroy(s_phone_ui_data->vibe_score);

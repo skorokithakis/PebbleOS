@@ -187,6 +187,11 @@ pbl_clar_test(test_pebble_process_md
   PLATFORMS emery flint gabbro
 )
 
+pbl_clar_test(test_phone_call_light
+  SOURCES
+    pebble/popups/phone_call_light.c
+)
+
 pbl_clar_test(test_phone_formatting
   SOURCES
     pebble/applib/graphics/utf8.c

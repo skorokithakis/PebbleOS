@@ -10,7 +10,8 @@ PBL_WEAK VibeScore *vibe_score_create_with_resource_system(ResAppNum app_num,
   return nullptr;
 }
 
-PBL_WEAK void vibe_score_do_vibe(VibeScore *score) {
+PBL_WEAK bool vibe_score_do_vibe(VibeScore *score) {
+  return false;
 }
 
 PBL_WEAK void vibe_score_destroy(VibeScore *score) {

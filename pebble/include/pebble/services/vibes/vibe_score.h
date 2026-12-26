@@ -126,8 +126,9 @@ unsigned int vibe_score_get_repeat_delay_ms(VibeScore *score);
  * playing.
  *
  * @param score Valid score.
+ * @return true if the vibe service accepted at least one vibrating step.
  */
-void vibe_score_do_vibe(VibeScore *score);
+bool vibe_score_do_vibe(VibeScore *score);
 
 /**
  * @brief Free a vibe score.

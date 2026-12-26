@@ -62,7 +62,8 @@ VibeScore *vibe_score_create_with_resource_system(ResAppNum app_num, uint32_t re
   return nullptr;
 }
 
-void vibe_score_do_vibe(VibeScore *score) {
+bool vibe_score_do_vibe(VibeScore *score) {
+  return false;
 }
 
 void vibe_score_destroy(VibeScore *score) {
